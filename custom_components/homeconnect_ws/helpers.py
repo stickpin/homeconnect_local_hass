@@ -6,7 +6,9 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.service import async_extract_config_entry_ids
 from homeconnect_websocket import HomeAppliance
 from homeconnect_websocket.errors import (
     AccessError,
@@ -21,11 +23,12 @@ if TYPE_CHECKING:
     import re
     from collections.abc import Awaitable, Callable, Coroutine
 
+    from homeassistant.core import HomeAssistant, ServiceCall
     from homeconnect_websocket.entities import Access, DeviceDescription
     from homeconnect_websocket.entities import Entity as HcEntity
     from homeconnect_websocket.session import ConnectionState
 
-    from . import HCData
+    from . import HCConfigEntry, HCData
     from .entity import HCEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -87,6 +90,20 @@ def get_groups_from_regex(appliance: HomeAppliance, pattern: re.Pattern) -> set[
         if (match := pattern.match(entity)) and match.groups() not in groups:
             groups.add(match.groups())
     return groups
+
+
+async def get_config_entry_from_call(hass: HomeAssistant, call: ServiceCall) -> HCConfigEntry:
+    """Get the loaded config entry for the device selected in a service call."""
+    # PATCH: call.data["device_id"] is a device id, not a config entry id.
+    for entry_id in await async_extract_config_entry_ids(call):
+        config_entry = hass.config_entries.async_get_entry(entry_id)
+        if config_entry and config_entry.domain == DOMAIN:
+            if config_entry.state is not ConfigEntryState.LOADED:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="not_connected"
+                )
+            return config_entry
+    raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_appliance")
 
 
 def duration_to_seconds(data: dict) -> int:
